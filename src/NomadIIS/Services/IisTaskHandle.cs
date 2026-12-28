@@ -70,8 +70,10 @@ public sealed class IisTaskHandle : IDisposable
 	public string? WebsiteName => _state?.WebsiteName;
 	public bool IsRecovered => _isRecovered;
 
-	public async Task<DriverStateV2> RunAsync ( TaskConfig task )
+	public async Task<DriverStateV2> RunAsync ( TaskConfig task, CancellationToken cancellationToken = default )
 	{
+		cancellationToken.ThrowIfCancellationRequested();
+
 		_logger.LogInformation( $"Starting task {task.Id} (Alloc: {task.AllocId})..." );
 
 		_state = new DriverStateV2();
@@ -89,6 +91,8 @@ public sealed class IisTaskHandle : IDisposable
 
 			await _owner.LockAsync( async handle =>
 			{
+				cancellationToken.ThrowIfCancellationRequested();
+
 				// Register service auto-start providers in applicationHost.config
 				// This must happen before creating applications that reference them.
 				EnsureServiceAutoStartProviders(
@@ -112,9 +116,9 @@ public sealed class IisTaskHandle : IDisposable
 						_logger.LogInformation( $"Task {task.Id}: Creating AppPool with name {fullAppPoolName}..." );
 
 						appPool = CreateApplicationPool( handle.ServerManager, fullAppPoolName, _taskConfig, appPoolConfig, _owner );
-
-						appPools.Add( appPoolConfig.Name, appPool );
 					}
+
+					appPools[appPoolConfig.Name] = appPool;
 				}
 
 				// Create Website
@@ -149,7 +153,7 @@ public sealed class IisTaskHandle : IDisposable
 						else
 							defaultAppPool = appPools.First().Value;
 
-						website = await CreateWebsiteAsync( handle, _state.WebsiteName, _taskConfig, config, defaultAppPool );
+						website = await CreateWebsiteAsync( handle, _state.WebsiteName, _taskConfig, config, defaultAppPool, cancellationToken );
 					}
 				}
 
@@ -178,7 +182,7 @@ public sealed class IisTaskHandle : IDisposable
 				_state.ApplicationAliases = config.Applications.Select( x => x.Alias ).ToList();
 
 				return Task.CompletedTask;
-			} );
+			}, cancellationToken );
 		}
 		catch ( Exception ex )
 		{
@@ -198,6 +202,8 @@ public sealed class IisTaskHandle : IDisposable
 
 		try
 		{
+			cancellationToken.ThrowIfCancellationRequested();
+
 			if ( _owner.DirectorySecurity )
 				await SetupDirectoryPermissions( config );
 
@@ -599,9 +605,9 @@ public sealed class IisTaskHandle : IDisposable
 	}
 
 	private static ApplicationPool GetApplicationPool ( ServerManager serverManager, string name )
-		=> FindApplicationPool( serverManager, name ) ?? throw new KeyNotFoundException( $"No AppPool with name {name} found." );
+		=> serverManager.ApplicationPools[name] ?? throw new KeyNotFoundException( $"No AppPool with name {name} found." );
 	private static ApplicationPool? FindApplicationPool ( ServerManager serverManager, string name )
-		=> serverManager.ApplicationPools.FirstOrDefault( x => x.Name == name );
+		=> serverManager.ApplicationPools[name];
 	private static ApplicationPool CreateApplicationPool ( ServerManager serverManager, string name, TaskConfig taskConfig, DriverTaskConfigApplicationPool config, ManagementService managementService )
 	{
 		var appPool = serverManager.ApplicationPools.Add( name );
@@ -885,9 +891,11 @@ public sealed class IisTaskHandle : IDisposable
 	}
 
 	private static Site? FindWebsiteByName ( ServerManager serverManager, string name )
-		=> serverManager.Sites.FirstOrDefault( x => x.Name == name );
-	private async Task<Site> CreateWebsiteAsync ( IManagementLockHandle handle, string name, TaskConfig taskConfig, DriverTaskConfig config, ApplicationPool defaultAppPool )
+		=> serverManager.Sites[name];
+	private async Task<Site> CreateWebsiteAsync ( IManagementLockHandle handle, string name, TaskConfig taskConfig, DriverTaskConfig config, ApplicationPool defaultAppPool, CancellationToken cancellationToken = default )
 	{
+		cancellationToken.ThrowIfCancellationRequested();
+
 		var bindings = config.Bindings.Select( binding =>
 		{
 			int? port;
@@ -925,6 +933,8 @@ public sealed class IisTaskHandle : IDisposable
 
 		foreach ( var b in bindings )
 		{
+			cancellationToken.ThrowIfCancellationRequested();
+
 			(X509Certificate2 Certificate, string? StoreName)? usedCertificate = null;
 			var sslFlags = SslFlags.None;
 
@@ -948,6 +958,8 @@ public sealed class IisTaskHandle : IDisposable
 					// If committing the IIS changes will fail, it will also rollback the certificate installation.
 					await handle.JoinTransactionAsync( async () =>
 					{
+						cancellationToken.ThrowIfCancellationRequested();
+
 						if ( !string.IsNullOrEmpty( certificateBlock.PfxFile ) )
 						{
 							var certificateFilePath = certificateBlock.PfxFile;
@@ -1036,7 +1048,7 @@ public sealed class IisTaskHandle : IDisposable
 	}
 
 	private static Application? FindApplicationByPath ( Site website, string path )
-		=> website.Applications.FirstOrDefault( x => x.Path == path );
+		=> website.Applications[path];
 	private static Application CreateApplication ( Site website, ApplicationPool appPool, TaskConfig taskConfig, DriverTaskConfigApplication appConfig, ManagementService managementService )
 	{
 		if ( string.IsNullOrEmpty( appConfig.Path ) )

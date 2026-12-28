@@ -44,6 +44,7 @@ builder.Host.UseSerilog();
 //System.Diagnostics.Debugger.Launch();
 
 var grpcPort = builder.Configuration.GetValue( "port", 5003 );
+var maxStreamsPerConnection = builder.Configuration.GetValue( "max-streams-per-connection", 10000 );
 
 #if MANAGEMENT_API
 var managementApiPort = builder.Configuration.GetValue( "management-api-port", 0 );
@@ -51,6 +52,7 @@ var managementApiPort = builder.Configuration.GetValue( "management-api-port", 0
 
 builder.WebHost.ConfigureKestrel( config =>
 {
+	config.Limits.Http2.MaxStreamsPerConnection = maxStreamsPerConnection;
 	config.Listen( IPAddress.Loopback, grpcPort, listenOptions =>
 	{
 		listenOptions.Protocols = HttpProtocols.Http2;
@@ -79,6 +81,7 @@ builder.Services.AddSingleton<ManagementService>();
 
 builder.Services.AddHostedService( sp => sp.GetRequiredService<ManagementService>() );
 builder.Services.AddHostedService<HandshakeService>();
+builder.Services.AddHostedService<ParentProcessWatchdogService>();
 
 builder.Services.AddGrpc();
 builder.Services.AddGrpcReflection();
