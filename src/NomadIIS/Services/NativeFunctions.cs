@@ -8,6 +8,7 @@ public static class NativeFunctions
 {
 	// Available since Windows 8.1/Server 2012 R2.
 	private const int ProcessCommandLineInformation = 60;
+	private const int ProcessBasicInformation = 0;
 
 	public static string? GetProcessCommandLine ( Process process )
 	{
@@ -56,8 +57,32 @@ public static class NativeFunctions
 		return 0UL;
 	}
 
+	public static int? GetParentProcessId ( Process process )
+	{
+		var status = NtQueryInformationProcessBasic(
+			process.Handle,
+			ProcessBasicInformation,
+			out var pbi,
+			(uint)Marshal.SizeOf<PROCESS_BASIC_INFORMATION>(),
+			out _ );
+
+		if ( status != 0 )
+			return null;
+
+		var pid = pbi.InheritedFromUniqueProcessId.ToInt64();
+
+		if ( pid <= 0 || pid > int.MaxValue )
+			return null;
+
+		return (int)pid;
+	}
+
 	[DllImport( "ntdll.dll" )]
 	private static extern int NtQueryInformationProcess ( IntPtr hProcess, int processInformationClass, IntPtr processInformation, uint processInformationLength, out uint returnLength );
+
+	[DllImport( "ntdll.dll", EntryPoint = "NtQueryInformationProcess" )]
+	private static extern int NtQueryInformationProcessBasic ( IntPtr hProcess, int processInformationClass, out PROCESS_BASIC_INFORMATION processInformation, uint processInformationLength, out uint returnLength );
+
 	[DllImport( "psapi.dll", SetLastError = true )]
 	[return: MarshalAs( UnmanagedType.Bool )]
 	private static extern bool GetProcessMemoryInfo ( IntPtr hProcess, out PROCESS_MEMORY_COUNTERS_EX2 ppsmemCounters, uint cb );
@@ -86,5 +111,16 @@ public static class NativeFunctions
 		public ushort Length;
 		public ushort MaximumLength;
 		public IntPtr Buffer;
+	}
+
+	[StructLayout( LayoutKind.Sequential )]
+	private struct PROCESS_BASIC_INFORMATION
+	{
+		public IntPtr Reserved1;
+		public IntPtr PebBaseAddress;
+		public IntPtr Reserved2_0;
+		public IntPtr Reserved2_1;
+		public IntPtr UniqueProcessId;
+		public IntPtr InheritedFromUniqueProcessId;
 	}
 }

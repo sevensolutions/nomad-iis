@@ -144,7 +144,7 @@ public sealed class DriverService : Driver.DriverBase
 
 		try
 		{
-			var driverState = await handle.RunAsync( task );
+			var driverState = await handle.RunAsync( task, context.CancellationToken );
 
 			return new StartTaskResponse()
 			{
@@ -156,6 +156,22 @@ public sealed class DriverService : Driver.DriverBase
 					DriverState = ByteString.CopyFrom( MessagePackSerializer.Serialize( driverState ) )
 				},
 				Result = StartTaskResponse.Types.Result.Success
+			};
+		}
+		catch ( OperationCanceledException ex )
+		{
+			_logger.LogError( ex, $"Failed to start task {task.Id}: start request canceled." );
+
+			return new StartTaskResponse()
+			{
+				Handle = new TaskHandle()
+				{
+					State = TaskState.Exited,
+					Config = task,
+					Version = 1
+				},
+				DriverErrorMsg = "Start task request was canceled.",
+				Result = StartTaskResponse.Types.Result.Fatal
 			};
 		}
 		catch ( Exception ex )
